@@ -542,34 +542,38 @@ def run_full_validation_and_test(ds: DemandDataset, cfg: Dict) -> Dict[str, obje
     # Hierarchical reconciliation (MinT-shrink) using residual covariance from Oracle in-sample/recent aligned residuals
     # Build aligned residual matrix across ALL 52 nodes using recent 180-day causal seasonal-naive / model residuals
     resid_len = 240
+    # Store oracle_bot_preds_df and oracle_bot_stds_df BEFORE calling build_base_upper_forecasts
     oracle_bot_resid = np.column_stack([
         test_models["Oracle-Router"][sid].residuals[-resid_len:]
         if len(test_models["Oracle-Router"][sid].residuals) >= resid_len
         else np.pad(test_models["Oracle-Router"][sid].residuals, (resid_len - len(test_models["Oracle-Router"][sid].residuals), 0))
         for sid in ds.hierarchy.bottom_ids
     ])
-    # Propagate coherent bottom residual matrix plus independent upper ETS in-sample residual error
-    all_resid_mat = oracle_bot_resid @ ds.hierarchy.S.T
-    # Add small observed upper-level independent residual difference so covariance is realistic
-    from src.models.classical import fit_predict_ets
-    upper_in_sample_err = all_resid_mat.copy()
-    for lvl in ("total", "store", "category", "store_category"):
-        for nid in ds.hierarchy.levels[lvl]:
-            idx = ds.hierarchy.all_ids.index(nid)
-            y_n = all_train_te[nid].to_numpy(dtype=float)
-            ets_n = fit_predict_ets(y_n, h=h, season=7)
-            if len(ets_n.residuals) >= resid_len:
-                upper_in_sample_err[:, idx] = ets_n.residuals[-resid_len:]
-    W_shrunk, shrink_lam = schafer_strimmer_shrinkage(upper_in_sample_err)
-
     oracle_bot_preds_df = pd.DataFrame(
         {sid: test_models["Oracle-Router"][sid].mean for sid in ds.hierarchy.bottom_ids}, index=test_dates
     )[ds.hierarchy.bottom_ids]
     oracle_bot_stds_df = pd.DataFrame(
         {sid: test_models["Oracle-Router"][sid].std for sid in ds.hierarchy.bottom_ids}, index=test_dates
     )[ds.hierarchy.bottom_ids]
-    base_all_fc = build_base_upper_forecasts(oracle_bot_preds_df, all_train_te, ds.hierarchy, h=h)
+    base_all_fc, upper_resids = build_base_upper_forecasts(
+        oracle_bot_preds_df,
+        all_train_te,
+        ds.hierarchy,
+        h=h,
+        calendar=ds.calendar,
+        bottom_promos=ds.promos,
+        resid_len=resid_len,
+    )
     base_all_std = aggregate_hierarchy(oracle_bot_stds_df, ds.hierarchy) * 0.65  # conservative base upper std
+
+    # Build aligned residual matrix across ALL 52 nodes using Oracle bottom + exogenous UCM upper residuals
+    all_resid_mat = oracle_bot_resid @ ds.hierarchy.S.T
+    upper_in_sample_err = all_resid_mat.copy()
+    for nid, r_up in upper_resids.items():
+        idx = ds.hierarchy.all_ids.index(nid)
+        if len(r_up) >= resid_len:
+            upper_in_sample_err[:, idx] = r_up[-resid_len:]
+    W_shrunk, shrink_lam = schafer_strimmer_shrinkage(upper_in_sample_err)
 
     recon_tables = {}
     recon_metrics = []
@@ -701,9 +705,9 @@ def run_full_validation_and_test(ds: DemandDataset, cfg: Dict) -> Dict[str, obje
     lq_dates = ds.dates[lq_start:]
     # Build smooth causal rolling band for the pre-test 63 days from fold4/test_models fitted or quick 7-day-lag refit
     pre_rows = []
-    # For honest visualization, fit a single causal cutoff at lq_start for [lq_start : test_start] and stitch untouched test
+    # Fit true causal cutoff at lq_start (same model families!) and stitch untouched final 28d test
     pre_models, _, pre_imp, _ = fit_all_models_at_origin(
-        ds, train_end_idx=lq_start, h=test_start - lq_start, seed=seed + 77, cluster_orders=cluster_orders, fast_mode=True
+        ds, train_end_idx=lq_start, h=test_start - lq_start, seed=seed + 77, cluster_orders=cluster_orders, fast_mode=False
     )
     for k, dt in enumerate(ds.dates[lq_start:test_start]):
         m_k = sum(pre_models["Oracle-Router"][s].mean[k] for s in ds.hierarchy.bottom_ids)

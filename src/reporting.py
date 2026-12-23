@@ -30,7 +30,7 @@ def make_scorecard_figure(
     out = FIGURES_DIR / "stage10_final_scorecard.png"
 
     fig = plt.figure(figsize=(15.5, 6.2))
-    gs = gridspec.GridSpec(1, 2, width_ratios=[1.12, 1.0], wspace=0.28, left=0.14, right=0.92, top=0.85, bottom=0.13)
+    gs = gridspec.GridSpec(1, 2, width_ratios=[1.12, 1.0], wspace=0.28, left=0.14, right=0.92, top=0.85, bottom=0.21)
     fig.suptitle("Stage 9–10 · Model Ladder Scorecard — Hierarchical WRMSSE & Regime Specialization", y=0.96)
 
     # Left: Test vs CV WRMSSE horizontal bars
@@ -60,7 +60,7 @@ def make_scorecard_figure(
     ax.set_xlabel("WRMSSE (lower is better; hierarchical dollar-weighted)")
     ax.set_title("A. One-Shot Test & 4-Fold CV WRMSSE Across Full Model Ladder", loc="left", fontsize=10.2)
     ax.set_xlim(0, max(plot_df["wrmsse"].max(), 1.1) * 1.18)
-    ax.legend(loc="upper right", fontsize=7.5)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.48, -0.16), ncol=2, fontsize=7.5)
 
     # Right: Regime × Model MASE heatmap (from 4-fold CV)
     ax2 = fig.add_subplot(gs[0, 1])
@@ -141,7 +141,7 @@ def make_recon_conformal_figure(recon_df: pd.DataFrame, conformal_df: pd.DataFra
     win_pct = 100.0 * float(s_sorted["beats_snaive"].mean())
     sig_pct = 100.0 * float(s_sorted["sig_fdr_05"].mean())
     ax.set_xlabel("MAE Reduction vs Seasonal Naive (%) [4-Fold CV]")
-    ax.set_ylabel(f"36 SKU×Store Series (sorted)")
+    ax.set_ylabel(f"{len(sku_dm)} SKU×Store Series (sorted)")
     ax.set_yticks([])
     ax.text(
         0.03, 0.94,
@@ -328,8 +328,13 @@ def make_before_after_pdf(
     ax_bot.text(0.02, 0.84, "WHAT COULD GO WRONG  ·  Candid Production Risks & Mitigations", fontsize=9.4, fontweight="bold", color=PALETTE["ink"])
     risks = [
         ("1. Unannounced promos / shocks:", "Conformal coverage assumes exchangeability; unflagged flash sales or competitor stockouts can breach 80% bands. Mitigation: pair PSI/KS drift alerts with planner override flags."),
-        ("2. Synthetic-vs-production gap:", "Evaluates a controlled M5-schema synthetic hierarchy (36 SKUs, 3 stores, 1,096 days). Real SKUs face stockout censorship and cold starts. Mitigation: plug in real Kaggle M5 via config."),
-        ("3. Cost-proxy & holiday sensitivity:", "Dollar deltas scale linearly from 28d price proxies (12% hold / 45% stockout), and Dec 25 closure creates sharp boundary effects. Mitigation: validate on true gross margins before scaling."),
+        (
+            "2. Real-world stockout censorship:",
+            "Real M5 Walmart sales record 0 during stockouts (censored demand), and promo flags use a 4% price-drop proxy rather than true ad calendars. Mitigation: audit long zero streaks and add ad feeds."
+            if not ds.is_synthetic
+            else "Evaluates a controlled M5-schema synthetic hierarchy (36 SKUs, 3 stores, 1,096 days). Real SKUs face stockout censorship and cold starts. Mitigation: plug in real Kaggle M5 via config.",
+        ),
+        ("3. Slice & cost-proxy sensitivity:", "Dollar deltas scale linearly from 28d price proxies (12% hold / 45% stockout) on this 3-store, 36-SKU slice of M5. Mitigation: validate on full SKU gross margins & lead times before scaling."),
     ]
     y_r = 0.67
     for head, desc in risks:
@@ -338,10 +343,15 @@ def make_before_after_pdf(
         ax_bot.text(0.285, y_r, wrapped, fontsize=7.1, color=PALETTE["ink"], va="top", linespacing=1.18)
         y_r -= 0.235 if "\n" in wrapped else 0.185
 
+    ds_label = (
+        "Real Walmart M5 (CC BY 4.0 · Zenodo DOI 10.5281/zenodo.12636070 · official eval horizon)"
+        if not ds.is_synthetic
+        else "synthetic w/ ground truth"
+    )
     fig.text(
         0.04, 0.013,
-        f"Dataset: {ds.dataset_name} ({'synthetic w/ ground truth' if ds.is_synthetic else 'real M5'})  ·  Seed = 42  ·  Reproducible via python -m src.run_pipeline  ·  External M5 winner benchmark: ~0.52 WRMSSE.",
-        fontsize=6.8, color=PALETTE["slate"], style="italic",
+        f"Dataset: {ds.dataset_name} ({ds_label})  ·  Seed = 42  ·  Reproducible via make pipeline  ·  External M5 winner benchmark: ~0.52 WRMSSE.",
+        fontsize=6.6, color=PALETTE["slate"], style="italic",
     )
     fig.savefig(save_path, format="pdf")
     plt.close(fig)

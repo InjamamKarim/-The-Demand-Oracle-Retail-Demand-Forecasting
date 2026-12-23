@@ -400,12 +400,14 @@ def load_m5_subset(
     data_dir: Path,
     stores: List[str] | None = None,
     n_skus_per_cat: int = 4,
-    start_day: int = 800,
+    start_day: int = 845,
 ) -> DemandDataset:
-    """Drop-in loader for real Kaggle M5 Walmart CSV files.
+    """Load real Kaggle/Zenodo M5 Walmart CSV files (CC BY 4.0, DOI 10.5281/zenodo.12636070).
 
     Expects `sales_train_evaluation.csv`, `calendar.csv`, and `sell_prices.csv` in `data_dir`.
-    Selects a representative hierarchical slice covering smooth, seasonal, and intermittent SKUs.
+    SKU selection uses strictly training-window statistics (first 700 days of the slice) to avoid
+    any validation/test selection leakage, spanning smooth staples, seasonal/price-reactive items,
+    and genuinely intermittent Croston/TSB SKUs across all selected stores.
     """
     sales_path = data_dir / "sales_train_evaluation.csv"
     cal_path = data_dir / "calendar.csv"
@@ -413,30 +415,83 @@ def load_m5_subset(
     for p in (sales_path, cal_path, price_path):
         if not p.exists():
             raise FileNotFoundError(
-                f"Real M5 file missing: {p}. Download from Kaggle M5 Forecasting Accuracy "
-                f"or set dataset.mode='synthetic' in configs/config.yaml."
+                f"Real M5 file missing: {p}. Download CC BY 4.0 archive from "
+                f"https://zenodo.org/records/12636070 or set dataset.mode='synthetic' in configs/config.yaml."
             )
 
     sales_raw = pd.read_csv(sales_path)
     cal_raw = pd.read_csv(cal_path)
-    price_raw = pd.read_csv(price_path)
 
     stores = stores or ["CA_1", "CA_2", "TX_1"]
     sales_raw = sales_raw[sales_raw["store_id"].isin(stores)].copy()
     d_cols = [c for c in sales_raw.columns if c.startswith("d_")][start_day:]
+    train_select_cols = d_cols[: min(700, len(d_cols) - 100)]
 
-    # Choose representative SKUs spanning low-to-high zero rate inside each category
-    chosen_items: List[str] = []
-    for cat, grp in sales_raw.groupby("cat_id"):
-        item_zeros = grp.groupby("item_id")[d_cols].apply(lambda x: (x.to_numpy() == 0).mean()).sort_values()
-        idxs = np.linspace(0, len(item_zeros) - 1, min(n_skus_per_cat, len(item_zeros)), dtype=int)
-        chosen_items.extend(item_zeros.iloc[idxs].index.tolist())
+    # Keep only SKUs active in ALL requested stores during early training (no cold-start dead rows)
+    active_tr = sales_raw[train_select_cols[:200]].sum(axis=1) > 0
+    late_tr = sales_raw[train_select_cols[-200:]].sum(axis=1) > 0
+    sales_act = sales_raw[active_tr & late_tr].copy()
 
-    sub = sales_raw[sales_raw["item_id"].isin(chosen_items)].copy()
-    sub["series_id"] = sub["item_id"] + "__" + sub["store_id"]
+    # Load prices only for candidate active items in selected stores via filtered chunks
     cal_sub = cal_raw[cal_raw["d"].isin(d_cols)].copy()
-    dates = pd.to_datetime(cal_sub["date"])
+    wm_wks = set(cal_sub["wm_yr_wk"].unique())
+    store_set = set(stores)
 
+    chosen_items: List[str] = []
+    for cat, grp in sales_act.groupby("cat_id"):
+        # Require presence in every selected store
+        cnt = grp.groupby("item_id")["store_id"].nunique()
+        valid = cnt[cnt == len(stores)].index
+        cgrp = grp[grp["item_id"].isin(valid)]
+        item_zr = cgrp.groupby("item_id")[train_select_cols].apply(lambda x: (x.to_numpy() == 0).mean())
+        item_mean = cgrp.groupby("item_id")[train_select_cols].apply(lambda x: x.to_numpy().mean())
+
+        # Stratified deterministic picks per category spanning smooth -> mid/promo -> intermittent
+        smooth_pool = item_zr[item_zr < 0.25].sort_values(ascending=True)
+        # Prefer high-volume staples inside smooth/mid pools
+        picks: List[str] = []
+        if len(smooth_pool) > 0:
+            top_vol = item_mean.loc[smooth_pool.index].sort_values(ascending=False)
+            picks.append(str(top_vol.index[0]))
+            if n_skus_per_cat >= 4 and len(top_vol) >= 3:
+                picks.append(str(top_vol.index[2]))
+
+        mid_pool = item_zr[(item_zr >= 0.20) & (item_zr < 0.55)]
+        if len(mid_pool) > 0:
+            mid_vol = item_mean.loc[[i for i in mid_pool.index if i not in picks]].sort_values(ascending=False)
+            if len(mid_vol) > 0:
+                picks.append(str(mid_vol.index[0]))
+
+        inter_pool = item_zr[(item_zr >= 0.62) & (item_zr <= 0.86)]
+        if len(inter_pool) > 0:
+            inter_vol = item_mean.loc[[i for i in inter_pool.index if i not in picks]].sort_values(ascending=False)
+            if len(inter_vol) > 0:
+                picks.append(str(inter_vol.index[0]))
+
+        # Fill any remainder deterministically across zero-rate quantiles
+        if len(picks) < n_skus_per_cat:
+            rem = item_zr.drop(labels=picks, errors="ignore").sort_values()
+            need = n_skus_per_cat - len(picks)
+            idxs = np.linspace(0, len(rem) - 1, need, dtype=int)
+            picks.extend([str(rem.index[k]) for k in idxs])
+
+        chosen_items.extend(picks[:n_skus_per_cat])
+
+    sub = sales_act[sales_act["item_id"].isin(chosen_items)].copy()
+    sub["series_id"] = sub["item_id"] + "__" + sub["store_id"]
+    sub = sub.sort_values(["store_id", "cat_id", "item_id"]).reset_index(drop=True)
+
+    # Efficient chunked read of sell_prices.csv (~194 MB -> <2s)
+    chosen_set = set(chosen_items)
+    price_chunks = []
+    for chunk in pd.read_csv(price_path, chunksize=250_000):
+        m = chunk["store_id"].isin(store_set) & chunk["item_id"].isin(chosen_set) & chunk["wm_yr_wk"].isin(wm_wks)
+        if m.any():
+            price_chunks.append(chunk.loc[m])
+    price_merge = pd.concat(price_chunks, ignore_index=True)
+    price_pivot = price_merge.pivot_table(index="wm_yr_wk", columns=["item_id", "store_id"], values="sell_price")
+
+    dates = pd.DatetimeIndex(pd.to_datetime(cal_sub["date"]))
     calendar = pd.DataFrame(index=dates)
     calendar.index.name = "date"
     calendar["dow"] = dates.dayofweek
@@ -446,10 +501,17 @@ def load_m5_subset(
     calendar["day_of_year"] = dates.dayofyear
     calendar["is_closed"] = ((dates.month == 12) & (dates.day == 25)).astype(int)
     calendar["is_holiday"] = cal_sub["event_name_1"].notna().astype(int).to_numpy()
-    calendar["is_black_friday"] = 0
+    calendar["is_national_event"] = (cal_sub["event_type_1"] == "National").astype(int).to_numpy()
+    calendar["is_cultural_event"] = (cal_sub["event_type_1"] == "Cultural").astype(int).to_numpy()
+    calendar["is_sporting_event"] = (cal_sub["event_type_1"] == "Sporting").astype(int).to_numpy()
+    calendar["is_religious_event"] = (cal_sub["event_type_1"] == "Religious").astype(int).to_numpy()
+    calendar["is_black_friday"] = 0  # M5 does not label Black Friday explicitly; keep schema compatible
     calendar["is_pre_xmas"] = ((dates.month == 12) & (dates.day >= 18) & (dates.day <= 24)).astype(int)
     calendar["is_post_xmas"] = ((dates.month == 12) & (dates.day >= 26) & (dates.day <= 28)).astype(int)
     calendar["is_payday"] = ((dates.day <= 3) | ((dates.day >= 15) & (dates.day <= 16))).astype(int)
+    calendar["snap_CA"] = cal_sub["snap_CA"].to_numpy(dtype=int)
+    calendar["snap_TX"] = cal_sub["snap_TX"].to_numpy(dtype=int)
+    calendar["snap_WI"] = cal_sub["snap_WI"].to_numpy(dtype=int)
     calendar["event_name"] = cal_sub["event_name_1"].fillna("none").to_numpy()
 
     bottom_sales = pd.DataFrame(
@@ -457,41 +519,53 @@ def load_m5_subset(
         index=dates,
         columns=sub["series_id"].tolist(),
     )
-    # Build prices aligned to calendar wm_yr_wk
-    cal_wk = cal_sub[["d", "date", "wm_yr_wk"]].copy()
-    price_merge = price_raw[price_raw["store_id"].isin(stores) & price_raw["item_id"].isin(chosen_items)]
-    price_pivot = price_merge.pivot_table(index="wm_yr_wk", columns=["item_id", "store_id"], values="sell_price")
+
     prices_dict = {}
     for _, row in sub.iterrows():
         sid = row["series_id"]
         key = (row["item_id"], row["store_id"])
         if key in price_pivot.columns:
-            p_wk = cal_wk["wm_yr_wk"].map(price_pivot[key]).ffill().bfill().to_numpy(dtype=float)
+            p_wk = cal_sub["wm_yr_wk"].map(price_pivot[key]).ffill().bfill().to_numpy(dtype=float)
         else:
             p_wk = np.full(len(dates), 5.0)
         prices_dict[sid] = p_wk
     prices = pd.DataFrame(prices_dict, index=dates)[bottom_sales.columns]
 
-    # Infer promo proxy from temporary price drops >5% below 56d rolling median
+    # Infer promo proxy from temporary price drops >= 4% below causal 56d rolling median (strictly backward!)
     rolling_med = prices.rolling(56, min_periods=7).median().bfill()
-    promos = (prices < 0.95 * rolling_med).astype(float)
+    promos = (prices < 0.96 * rolling_med).astype(float)
 
-    zero_rates = (bottom_sales == 0).mean()
+    # Compute train-only descriptive profile label for visualization/stratification (not ground truth!)
+    tr_sales = bottom_sales.iloc[: len(train_select_cols)]
+    is_cl_tr = calendar["is_closed"].iloc[: len(train_select_cols)].to_numpy() == 1
     meta_rows = []
     for _, row in sub.iterrows():
         sid = row["series_id"]
-        zr = float(zero_rates[sid])
-        regime = "intermittent" if zr >= 0.40 else ("promo_spiky" if promos[sid].mean() > 0.05 else "smooth")
+        y_open_tr = tr_sales[sid].to_numpy(dtype=float)[~is_cl_tr]
+        zr = float(np.mean(y_open_tr == 0))
+        if zr >= 0.45:
+            regime = "intermittent"
+        elif float(promos[sid].iloc[: len(train_select_cols)].mean()) >= 0.04:
+            regime = "promo_spiky"
+        else:
+            # Measure annual seasonality strength strictly on training slice
+            t_op = np.arange(len(y_open_tr), dtype=float)
+            ly = np.log1p(np.clip(y_open_tr, 0.0, None))
+            X_a = np.column_stack([np.ones_like(t_op), np.sin(2 * np.pi * t_op / 365.25), np.cos(2 * np.pi * t_op / 365.25)])
+            b, *_ = np.linalg.lstsq(X_a, ly, rcond=None)
+            r2 = 1.0 - float(np.sum((ly - X_a @ b) ** 2)) / (float(np.sum((ly - ly.mean()) ** 2)) + 1e-9)
+            regime = "seasonal" if r2 >= 0.14 else "smooth"
         meta_rows.append({
             "series_id": sid,
             "sku": row["item_id"],
             "store": row["store_id"],
             "category": row["cat_id"],
+            "dept_id": row["dept_id"],
             "regime": regime,
-            "base_price": round(float(prices[sid].median()), 2),
+            "base_price": round(float(prices[sid].iloc[: len(train_select_cols)].median()), 2),
             "true_p_arrive": np.nan,
             "true_mean_size": np.nan,
-            "zero_rate": round(zr, 4),
+            "zero_rate": round(float((bottom_sales[sid].to_numpy()[calendar["is_closed"].to_numpy() == 0] == 0).mean()), 4),
             "mean_sales": round(float(bottom_sales[sid].mean()), 3),
         })
     meta = pd.DataFrame(meta_rows).set_index("series_id")
@@ -513,7 +587,7 @@ def load_m5_subset(
         meta=meta,
         hierarchy=hierarchy,
         truth_components=None,
-        dataset_name="m5_walmart_subset",
+        dataset_name="m5_walmart_real_cc_by_4",
         is_synthetic=False,
         pos_outage_mask=pos_outage_mask,
     )
@@ -538,10 +612,15 @@ def save_dataset(ds: DemandDataset, out_dir: Path | None = None) -> None:
 
 
 def load_dataset(cfg: Dict) -> DemandDataset:
-    """Load configured dataset (synthetic M5-schema fallback or real Kaggle M5 CSVs)."""
+    """Load configured dataset (real Walmart M5 CSVs or synthetic M5-schema fallback)."""
     ds_cfg = cfg["dataset"]
     if ds_cfg["mode"] == "m5":
-        return load_m5_subset(Path(ds_cfg["m5_data_dir"]), stores=ds_cfg.get("stores"))
+        return load_m5_subset(
+            Path(ds_cfg["m5_data_dir"]),
+            stores=ds_cfg.get("stores"),
+            n_skus_per_cat=int(ds_cfg.get("n_skus_per_cat", 4)),
+            start_day=int(ds_cfg.get("m5_start_day", 845)),
+        )
     return generate_synthetic_m5(
         start_date=ds_cfg["start_date"],
         n_days=int(ds_cfg["n_days"]),

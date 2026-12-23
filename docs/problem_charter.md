@@ -40,8 +40,8 @@ That directly motivates forecasting the **entire predictive distribution** (spec
 
 ## 3. Validation Design
 
-- **Dataset Timeline:** `2022-01-01` to `2024-12-31` (1,096 days — 3 full annual cycles; M5-schema synthetic fallback with saved ground-truth components, plus pluggable real Kaggle M5 loader via `configs/config.yaml`).
-- **4-Fold Rolling-Origin CV (pre-test year):** Non-overlapping 28-day quarterly blocks inside `[732, 1033)` covering Jan, Apr, Jul, and Oct 2024.
-- **Explicit 28-Day Purge / Embargo Audit:** Separate check verifying zero overlapping-target leakage for direct multi-horizon ML and quantifying forecast degradation under a 28-day operational reporting embargo ($h=28 \rightarrow h=56$).
+- **Dataset Timeline:** Real **Walmart M5 Forecasting Accuracy dataset** (CC BY 4.0, Zenodo DOI `10.5281/zenodo.12636070`), slice `d_846`–`d_1941` (`2013-05-23` to `2016-05-22`, 1,096 days — 3 full annual cycles). Unit tests use a fast built-in synthetic fixture (`generate_synthetic_m5`).
+- **4-Fold Rolling-Origin CV (pre-test year):** Non-overlapping 28-day quarterly blocks inside `[732, 1033)` covering May 2015 – Mar 2016.
+- **Explicit 28-Day Purge / Embargo Audit:** Separate check verifying zero overlapping-target leakage for direct multi-horizon ML and quantifying forecast shift under a 28-day operational reporting embargo ($h=28 \rightarrow h=56$).
 - **Split Conformal Calibration:** Out-of-sample residuals collected strictly prior to test (`[732, 1033)`), yielding finite-sample distribution-free 80% and 95% bands.
-- **One-Shot Untouched Test:** Final 28 days (`2024-12-04` to `2024-12-31`, including pre-Christmas peak and Dec 25 store closure), touched exactly once for final scorecard reporting.
+- **One-Shot Untouched Test:** Exact official Kaggle M5 evaluation window (`d_1914`–`d_1941`, **`2016-04-25` to `2016-05-22`**), touched exactly once for final scorecard reporting.

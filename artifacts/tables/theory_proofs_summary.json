@@ -1,27 +1,27 @@
 {
   "ets_arima_ucm_equivalence": {
-    "ets_alpha": 0.03953,
-    "arima_theta_mle": -0.95921,
-    "implied_alpha_from_arima": 0.04079,
-    "alpha_gap_ets_vs_arima": 0.00126,
-    "ucm_steady_state_kalman_gain_alpha": 0.04083,
-    "ucm_snr_q": 0.00174,
-    "ets_forecast_level": 65.6218,
-    "arima_forecast_level": 65.472,
-    "ucm_forecast_level": 65.4672,
-    "ses_forecast_level": 65.635,
-    "max_abs_diff_ets_vs_arima_mle": 0.1498,
-    "max_abs_diff_ets_vs_ucm": 0.1546,
+    "ets_alpha": 0.21134,
+    "arima_theta_mle": -0.78767,
+    "implied_alpha_from_arima": 0.21233,
+    "alpha_gap_ets_vs_arima": 0.00099,
+    "ucm_steady_state_kalman_gain_alpha": 0.21233,
+    "ucm_snr_q": 0.05724,
+    "ets_forecast_level": 7.9499,
+    "arima_forecast_level": 7.9293,
+    "ucm_forecast_level": 7.9293,
+    "ses_forecast_level": 7.9599,
+    "max_abs_diff_ets_vs_arima_mle": 0.0206,
+    "max_abs_diff_ets_vs_ucm": 0.0205,
     "max_abs_diff_ets_vs_exact_mapped_arima": 0.0,
     "horizon_flat_check": true
   },
   "fourier_leakage_trap": {
-    "series_id": "FOODS_003__CA_1",
+    "series_id": "FOODS_3_252__CA_2",
     "fourier_k3_params": 6,
     "seasonal_diff_365_obs_lost": 365,
-    "clean_train_only_rmse": 15.6215,
-    "leaked_full_data_rmse": 14.9406,
-    "optimistic_leakage_bias_pct": 4.36
+    "clean_train_only_rmse": 18.6881,
+    "leaked_full_data_rmse": 16.0762,
+    "optimistic_leakage_bias_pct": 13.98
   },
   "hurwicz_bias": [
     {
@@ -70,5 +70,5 @@
       "hac_95ci_coverage": 0.917
     }
   ],
-  "smooth_series_used": "FOODS_001__CA_1"
+  "smooth_series_used": "FOODS_3_120__CA_1"
 }

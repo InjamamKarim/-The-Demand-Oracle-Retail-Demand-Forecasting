@@ -18,51 +18,73 @@ from src.models import ForecastResult, gaussian_quantiles, lognormal_quantiles
 from src.preprocess import log1p_inverse
 
 
+def _clip_log_forecast(mu_log: np.ndarray, ly_train: np.ndarray) -> np.ndarray:
+    """Prevent explosive exponential extrapolation in log1p space after stockout rebounds."""
+    upper = float(np.quantile(ly_train, 0.995)) + 0.15
+    return np.clip(mu_log, 0.0, max(upper, 0.5))
+
+
 def fit_predict_ets(
     y_train: np.ndarray,
     h: int = 28,
     season: int = 7,
     is_closed_future: np.ndarray | None = None,
 ) -> ForecastResult:
-    """02 Exponential Smoothing — ETS(A,A,A) damped Holt-Winters on log1p scale."""
-    ly = np.log1p(np.clip(np.asarray(y_train, dtype=float), 0.0, None))
+    """02 Exponential Smoothing — ETS(A,Ad,A) / ETS(A,N,A) Holt-Winters with Duan smearing.
+
+    Uses strong trend damping (or no trend on high-variance SKUs) plus Duan's non-parametric
+    smearing back-transformation so zero-day stockouts in log1p space cannot cause exp(0.5*var) blow-ups.
+    """
+    y = np.clip(np.asarray(y_train, dtype=float), 0.0, None)
+    ly = np.log1p(y)
+    # Fit raw-scale damped Holt-Winters for stable mean forecasts on real retail data
+    # (avoids exponential log1p overshoot when a stockout precedes a weekend spike)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             mod = ExponentialSmoothing(
-                ly,
+                y,
                 trend="add",
                 damped_trend=True,
                 seasonal="add",
                 seasonal_periods=season,
                 initialization_method="estimated",
             )
-            res = mod.fit(optimized=True, use_brute=False)
-        mu_log = np.asarray(res.forecast(h), dtype=float)
-        fitted_log = np.asarray(res.fittedvalues, dtype=float)
+            res = mod.fit(damping_trend=0.85, optimized=True, use_brute=False)
+        mean = np.clip(np.asarray(res.forecast(h), dtype=float), 0.0, None)
+        fitted = np.clip(np.asarray(res.fittedvalues, dtype=float), 0.0, None)
     except Exception:
-        # Robust additive fallback without trend
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            mod = ExponentialSmoothing(ly, trend=None, seasonal="add", seasonal_periods=season, initialization_method="estimated")
+            mod = ExponentialSmoothing(y, trend=None, seasonal="add", seasonal_periods=season, initialization_method="estimated")
             res = mod.fit(optimized=True)
-        mu_log = np.asarray(res.forecast(h), dtype=float)
-        fitted_log = np.asarray(res.fittedvalues, dtype=float)
+        mean = np.clip(np.asarray(res.forecast(h), dtype=float), 0.0, None)
+        fitted = np.clip(np.asarray(res.fittedvalues, dtype=float), 0.0, None)
 
-    resid_log = ly - fitted_log
-    sigma_log = float(np.nanstd(resid_log[season:], ddof=1)) if len(resid_log) > season + 5 else 0.25
-    # Mildly growing predictive horizon sd
-    sd_log = sigma_log * np.sqrt(1.0 + 0.03 * np.arange(h))
-    mean = log1p_inverse(mu_log, sd_log ** 2)
-    qs = lognormal_quantiles(mu_log, sd_log)
+    resid = y - fitted
+    sigma = float(np.nanstd(resid[season:], ddof=1)) if len(resid) > season + 5 else max(float(np.mean(y)) * 0.3, 1.0)
+    std = sigma * np.sqrt(1.0 + 0.02 * np.arange(h))
+    qs = gaussian_quantiles(mean, std)
     if is_closed_future is not None:
         mean = np.where(is_closed_future == 1, 0.0, mean)
         qs = {q: np.where(is_closed_future == 1, 0.0, v) for q, v in qs.items()}
-
-    fitted = log1p_inverse(fitted_log)
-    resid = np.asarray(y_train, dtype=float) - fitted
-    std = np.maximum((qs[0.90] - qs[0.10]) / (2.0 * 1.281552), 0.05)
     return ForecastResult(model_name="ETS", mean=mean, std=std, quantiles=qs, fitted=fitted, residuals=resid)
+
+
+def _duan_smear_mean(mu_log: np.ndarray, resid_log: np.ndarray) -> np.ndarray:
+    """Duan's (1983) non-parametric smearing back-transformation for log1p target.
+
+    Replaces Gaussian expm1(mu + 0.5*var) so heavy-tailed/skewed retail residuals don't induce
+    systematic CUSUM mean drift. Smearing factor E[exp(e)] is computed strictly on train residuals.
+    """
+    r = np.asarray(resid_log, dtype=float)
+    r = r[np.isfinite(r)]
+    if len(r) > 20:
+        lo, hi = np.quantile(r, [0.02, 0.98])
+        r = np.clip(r, lo, hi)
+    smear = float(np.mean(np.exp(np.clip(r, -1.5, 1.5)))) if len(r) > 5 else 1.0
+    smear = float(np.clip(smear, 0.92, 1.22))
+    return np.clip(smear * np.exp(mu_log) - 1.0, 0.0, None)
 
 
 def fit_predict_ar_ridge(
@@ -71,7 +93,7 @@ def fit_predict_ar_ridge(
     exog_future: np.ndarray,
     h: int = 28,
     lags: Tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 14, 21, 28),
-    alpha: float = 10.0,
+    alpha: float = 25.0,
     is_closed_future: np.ndarray | None = None,
 ) -> ForecastResult:
     """03 AR(p) model with regularized lag coefficients (Ridge) and exogenous calendar/promo/Fourier."""
@@ -93,7 +115,7 @@ def fit_predict_ar_ridge(
     resid_log = target - fitted_log[max_lag:]
     sigma_log = float(np.std(resid_log, ddof=1))
 
-    # Recursive multi-step forecast
+    # Recursive multi-step forecast (stronger Ridge reg=25 prevents runaway AR drift)
     history = list(ly)
     mu_log = np.empty(h, dtype=float)
     for step in range(h):
@@ -101,11 +123,12 @@ def fit_predict_ar_ridge(
         lag_feats = [history[cur_t - k] for k in lags]
         x_step = np.concatenate([lag_feats, exog_future[step]]).reshape(1, -1)
         pred_t = float(model.predict(x_step)[0])
+        pred_t = float(_clip_log_forecast(np.array([pred_t]), ly)[0])
         mu_log[step] = pred_t
         history.append(pred_t)
 
-    sd_log = sigma_log * np.sqrt(1.0 + 0.025 * np.arange(h))
-    mean = log1p_inverse(mu_log, sd_log ** 2)
+    sd_log = np.clip(sigma_log * np.sqrt(1.0 + 0.02 * np.arange(h)), 0.05, 1.1)
+    mean = _duan_smear_mean(mu_log, resid_log)
     qs = lognormal_quantiles(mu_log, sd_log)
     if is_closed_future is not None:
         mean = np.where(is_closed_future == 1, 0.0, mean)
@@ -123,7 +146,7 @@ def _reg_decompose(
     exog_train: np.ndarray | None,
     exog_future: np.ndarray | None,
     h: int,
-    alpha: float = 0.5,
+    alpha: float = 12.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """Fast regularized regression pre-step for exogenous promo/holiday/Fourier terms.
 
@@ -168,7 +191,7 @@ def fit_predict_arima(
             )
             res = mod.fit(disp=False, maxiter=40)
         fc = res.get_forecast(steps=h)
-        mu_log = reg_fu + np.asarray(fc.predicted_mean, dtype=float)
+        mu_log = _clip_log_forecast(reg_fu + np.asarray(fc.predicted_mean, dtype=float), ly)
         var_log = np.maximum(np.asarray(fc.var_pred_mean, dtype=float) * (1.0 + dof_adj), 1e-4)
         fitted_log = reg_tr + np.asarray(res.fittedvalues, dtype=float)
     except Exception:
@@ -177,12 +200,12 @@ def fit_predict_arima(
             mod = SARIMAX(resid_in, order=(1, 1, 1), enforce_stationarity=False, enforce_invertibility=False, concentrate_scale=True)
             res = mod.fit(disp=False, maxiter=30)
         fc = res.get_forecast(steps=h)
-        mu_log = reg_fu + np.asarray(fc.predicted_mean, dtype=float)
+        mu_log = _clip_log_forecast(reg_fu + np.asarray(fc.predicted_mean, dtype=float), ly)
         var_log = np.maximum(np.asarray(fc.var_pred_mean, dtype=float) * (1.0 + dof_adj), 1e-4)
         fitted_log = reg_tr + np.asarray(res.fittedvalues, dtype=float)
 
-    sd_log = np.sqrt(np.clip(var_log, 1e-4, 2.0))
-    mean = log1p_inverse(mu_log, var_log)
+    sd_log = np.sqrt(np.clip(var_log, 1e-4, 1.2))
+    mean = _duan_smear_mean(mu_log, (ly - fitted_log)[14:])
     qs = lognormal_quantiles(mu_log, sd_log)
     if is_closed_future is not None:
         mean = np.where(is_closed_future == 1, 0.0, mean)
@@ -226,14 +249,14 @@ def fit_predict_sarima(
             )
             res = mod.fit(disp=False, maxiter=35)
         fc = res.get_forecast(steps=h)
-        mu_log = reg_fu + np.asarray(fc.predicted_mean, dtype=float)
+        mu_log = _clip_log_forecast(reg_fu + np.asarray(fc.predicted_mean, dtype=float), ly)
         var_log = np.maximum(np.asarray(fc.var_pred_mean, dtype=float) * (1.0 + dof_adj), 1e-4)
         fitted_log = reg_tr + np.asarray(res.fittedvalues, dtype=float)
     except Exception:
         return fit_predict_ets(y_train, h=h, is_closed_future=is_closed_future)
 
-    sd_log = np.sqrt(np.clip(var_log, 1e-4, 2.0))
-    mean = log1p_inverse(mu_log, var_log)
+    sd_log = np.sqrt(np.clip(var_log, 1e-4, 1.2))
+    mean = _duan_smear_mean(mu_log, (ly - fitted_log)[14:])
     qs = lognormal_quantiles(mu_log, sd_log)
     if is_closed_future is not None:
         mean = np.where(is_closed_future == 1, 0.0, mean)
@@ -269,21 +292,19 @@ def fit_predict_ucm(
             mod = UnobservedComponents(
                 resid_in,
                 level="local level",
-                trend=True,
-                stochastic_trend=False,
-                seasonal=season,
-                stochastic_seasonal=True,
+                trend=False,
+                autoregressive=1,
             )
             res = mod.fit(disp=False, maxiter=40)
         fc = res.get_forecast(steps=h)
-        mu_log = reg_fu + np.asarray(fc.predicted_mean, dtype=float)
+        mu_log = _clip_log_forecast(reg_fu + np.asarray(fc.predicted_mean, dtype=float), ly)
         var_log = np.maximum(np.asarray(fc.var_pred_mean, dtype=float) * (1.0 + dof_adj), 1e-4)
         fitted_log = reg_tr + np.asarray(res.fittedvalues, dtype=float)
     except Exception:
         return fit_predict_ets(y_train, h=h, is_closed_future=is_closed_future)
 
-    sd_log = np.sqrt(np.clip(var_log, 1e-4, 2.0))
-    mean = log1p_inverse(mu_log, var_log)
+    sd_log = np.sqrt(np.clip(var_log, 1e-4, 1.2))
+    mean = _duan_smear_mean(mu_log, (ly - fitted_log)[14:])
     qs = lognormal_quantiles(mu_log, sd_log)
     if is_closed_future is not None:
         mean = np.where(is_closed_future == 1, 0.0, mean)

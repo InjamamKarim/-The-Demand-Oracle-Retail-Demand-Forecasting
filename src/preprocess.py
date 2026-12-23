@@ -85,6 +85,7 @@ def build_exog_matrix(
     price_std: float,
     fourier_order: int = 3,
     include_fourier: bool = True,
+    store_code: str | None = None,
 ) -> pd.DataFrame:
     """Construct exogenous regressor matrix aligned strictly to `dates` using train-fitted statistics."""
     cal = calendar.loc[dates]
@@ -93,21 +94,35 @@ def build_exog_matrix(
     prev_p[0] = 0.0
     post_promo_1 = ((p_arr == 0) & (prev_p == 1)).astype(float)
 
-    price_z = (price.loc[dates].to_numpy(dtype=float) - price_mean) / max(price_std, 1e-6)
-    exog = pd.DataFrame(
-        {
-            "promo": p_arr,
-            "post_promo_1": post_promo_1,
-            "price_z": price_z,
-            "is_black_friday": cal["is_black_friday"].to_numpy(dtype=float),
-            "is_pre_xmas": cal["is_pre_xmas"].to_numpy(dtype=float),
-            "is_post_xmas": cal["is_post_xmas"].to_numpy(dtype=float),
-            "is_holiday": cal["is_holiday"].to_numpy(dtype=float),
-            "is_payday": cal["is_payday"].to_numpy(dtype=float),
-            "is_closed": cal["is_closed"].to_numpy(dtype=float),
-        },
-        index=dates,
-    )
+    price_z = np.clip((price.loc[dates].to_numpy(dtype=float) - price_mean) / max(price_std, 1e-6), -3.5, 3.5)
+    exog_dict = {
+        "promo": p_arr,
+        "post_promo_1": post_promo_1,
+        "price_z": price_z,
+        "is_black_friday": cal["is_black_friday"].to_numpy(dtype=float),
+        "is_pre_xmas": cal["is_pre_xmas"].to_numpy(dtype=float),
+        "is_post_xmas": cal["is_post_xmas"].to_numpy(dtype=float),
+        "is_holiday": cal["is_holiday"].to_numpy(dtype=float),
+        "is_payday": cal["is_payday"].to_numpy(dtype=float),
+        "is_closed": cal["is_closed"].to_numpy(dtype=float),
+    }
+    # Deterministic day-of-week dummies (prevents Sunday/Friday spikes from tricking local-level Kalman gain!)
+    dow_arr = cal["dow"].to_numpy(dtype=int)
+    for d_i in range(6):  # Mon..Sat vs Sun reference
+        exog_dict[f"dow_{d_i}"] = (dow_arr == d_i).astype(float)
+    # Add real M5 state-specific SNAP food-stamp indicator when present
+    if store_code is not None:
+        state = store_code.split("_")[0]
+        snap_col = f"snap_{state}"
+        if snap_col in cal.columns:
+            exog_dict["snap_active"] = cal[snap_col].to_numpy(dtype=float)
+    elif "snap_CA" in cal.columns and "snap_TX" in cal.columns:
+        exog_dict["snap_active"] = 0.5 * (cal["snap_CA"].to_numpy(dtype=float) + cal["snap_TX"].to_numpy(dtype=float))
+    if "is_national_event" in cal.columns:
+        exog_dict["is_national_event"] = cal["is_national_event"].to_numpy(dtype=float)
+        exog_dict["is_cultural_event"] = cal["is_cultural_event"].to_numpy(dtype=float)
+        exog_dict["is_sporting_event"] = cal["is_sporting_event"].to_numpy(dtype=float)
+    exog = pd.DataFrame(exog_dict, index=dates)
     if include_fourier:
         fourier = make_fourier_terms(dates, origin_date=origin_date, period=365.25, order=fourier_order)
         exog = pd.concat([exog, fourier], axis=1)
@@ -208,6 +223,7 @@ class TrainOnlyPreprocessor:
     ) -> pd.DataFrame:
         """Transform dates/promos/prices using strictly train-fitted statistics."""
         assert self.origin_date_ is not None and self.price_means_ is not None and self.price_stds_ is not None
+        store_code = sid.split("__")[-1] if "__" in sid else None
         return build_exog_matrix(
             dates=dates,
             calendar=calendar,
@@ -218,6 +234,7 @@ class TrainOnlyPreprocessor:
             price_std=self.price_stds_[sid],
             fourier_order=self.fourier_order,
             include_fourier=include_fourier,
+            store_code=store_code,
         )
 
 

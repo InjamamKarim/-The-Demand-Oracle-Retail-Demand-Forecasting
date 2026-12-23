@@ -144,6 +144,11 @@ def make_eda_figure(ds: DemandDataset, out_path: Path | None = None) -> Path:
     ax_sb.text(1.42, 0.03, "Intermittent\n(Croston/SBA)", fontsize=6.7, color=PALETTE["slate"])
     ax_sb.text(0.92, 0.52, "Erratic (CV²≥0.49)", fontsize=6.4, color=PALETTE["slate"])
     ax_sb.set_xscale("log")
+    max_adi = max(max(adis), 2.5)
+    ticks = [t for t in [1.0, 1.32, 2.0, 3.0, 5.0, 10.0] if t <= max_adi * 1.15]
+    ax_sb.set_xticks(ticks)
+    ax_sb.set_xticklabels([f"{t:g}" for t in ticks])
+    ax_sb.minorticks_off()
     ax_sb.set_xlabel("ADI (avg days between demand)")
     ax_sb.set_ylabel("CV² (nonzero size variance)")
     ax_sb.set_title("Syntetos–Boylan Demand Map", loc="left", fontsize=10.0)

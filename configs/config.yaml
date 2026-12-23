@@ -6,10 +6,12 @@ annual_period: 365.25
 fourier_order: 3
 
 dataset:
-  mode: "synthetic"          # "synthetic" or "m5"
-  m5_data_dir: "data/raw/m5" # drop sales_train_evaluation.csv, calendar.csv, sell_prices.csv here
-  start_date: "2022-01-01"
-  n_days: 1096               # 2022-01-01 through 2024-12-31 (3 full annual cycles)
+  mode: "m5"                  # "m5" (real Walmart M5, CC BY 4.0) or "synthetic" (unit-test/ground-truth fallback)
+  m5_data_dir: "data/raw/m5"  # Zenodo DOI 10.5281/zenodo.12636070 (439 MB uncompressed)
+  m5_start_day: 845           # d_846..d_1941 = 2013-05-23 to 2016-05-22 (1,096 days; 3 full annual cycles)
+  n_skus_per_cat: 4           # 4 SKUs/cat x 3 cats x 3 stores = 36 bottom series (52 total hierarchy nodes)
+  start_date: "2022-01-01"    # used only in synthetic mode
+  n_days: 1096
   stores: ["CA_1", "CA_2", "TX_1"]
   categories: ["FOODS", "HOUSEHOLD", "HOBBIES"]
 
@@ -17,8 +19,8 @@ validation:
   n_folds: 4
   horizon: 28
   purge_gap: 28
-  # Exact non-overlapping pre-test quarterly validation blocks (test starts at idx 1068)
-  # Val windows inside [732, 1068) — strict separation from final test [1068, 1096)
+  # 4 non-overlapping quarterly CV blocks strictly prior to official M5 eval test [1068, 1096)
+  # Test window on M5: d_1914..d_1941 = 2016-04-25 to 2016-05-22
   val_starts: [732, 823, 914, 1005]
   test_size: 28
   conformal_origins: [704, 732, 760, 788, 816, 844, 872, 900, 928, 956, 984, 1012, 1040]
@@ -27,7 +29,7 @@ conformal:
   alphas: [0.20, 0.05]       # 80% and 95% nominal prediction intervals
 
 business:
-  holding_cost_fraction: 0.12   # per-day holding/markdown proxy as fraction of unit price over horizon
+  holding_cost_fraction: 0.12   # holding/markdown proxy as fraction of unit price over horizon
   stockout_cost_fraction: 0.45  # lost margin + goodwill penalty per stocked-out unit
   service_level_target: 0.80
   illustrative_legacy_loss_usd_yr: 2100000  # portfolio pitch framing context (clearly labeled)

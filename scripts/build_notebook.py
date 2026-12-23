@@ -64,9 +64,21 @@ print(f"Active ML backend: {ml_backend_name()}")
         nbf.v4.new_markdown_cell("## 1. Kalman Smoothing for Missing POS Outages (vs Linear Interpolation)"),
         nbf.v4.new_code_cell(
             """kf_eval = evaluate_kalman_imputation_accuracy(ds, train_end_idx=train_end)
-print(f"Evaluated on {int(kf_eval['n_outage_days'].sum())} masked POS outage cells across {len(kf_eval)} SKU×Store series.")
-print(f"Mean Imputation MAE — Kalman Smoother: {kf_eval['kalman_mae'].mean():.2f}  |  Linear Interp: {kf_eval['linear_mae'].mean():.2f}")
-kf_eval.groupby("regime")[["kalman_mae", "linear_mae"]].mean().round(2)
+if len(kf_eval) > 0:
+    print(f"Evaluated on {int(kf_eval['n_outage_days'].sum())} masked POS outage cells across {len(kf_eval)} SKU×Store series.")
+    print(f"Mean Imputation MAE — Kalman Smoother: {kf_eval['kalman_mae'].mean():.2f}  |  Linear Interp: {kf_eval['linear_mae'].mean():.2f}")
+    display(kf_eval.groupby("regime")[["kalman_mae", "linear_mae"]].mean().round(2))
+else:
+    print(f"Real M5 dataset ({ds.dataset_name}) contains 0 NaN cells (closures/stockouts are coded as 0).")
+    print("Kalman smoothing imputation is validated on controlled synthetic POS outages in tests/test_pipeline.py.")
+    # Demonstrate Kalman smoother masking 3 days inside train on first smooth series
+    sid_demo = ds.meta[ds.meta["regime"] == "smooth"].index[0]
+    y_demo = ds.bottom_sales[sid_demo].iloc[:train_end].copy()
+    true_vals = y_demo.iloc[300:303].to_numpy()
+    y_masked = y_demo.copy(); y_masked.iloc[300:303] = np.nan
+    from src.preprocess import kalman_impute_series
+    y_kf, n_imp = kalman_impute_series(y_masked, ds.calendar["is_closed"].iloc[:train_end].to_numpy())
+    print(f"Demo mask ({sid_demo}, 3 days): true={true_vals.tolist()}, Kalman={y_kf.iloc[300:303].round(1).tolist()}")
 """
         ),
         nbf.v4.new_markdown_cell("## 2. Joint ADF + KPSS Stationarity & Hyndman–Khandakar Auto-ARIMA Order Selection"),

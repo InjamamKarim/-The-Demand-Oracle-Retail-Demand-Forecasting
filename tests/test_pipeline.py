@@ -57,7 +57,7 @@ class TestDemandOracle(unittest.TestCase):
         prices = self.ds.prices.to_numpy(dtype=float)
         promos = self.ds.promos.to_numpy(dtype=float)
         cutoff = 260
-        _, _, _, taus = _build_panel_features(
+        X_tr, _, _, taus = _build_panel_features(
             sales_mat=sales,
             prices_mat=prices,
             promos_mat=promos,
@@ -69,7 +69,21 @@ class TestDemandOracle(unittest.TestCase):
             train_end_idx=cutoff,
             is_inference=False,
         )
+        X_te, _, _, _ = _build_panel_features(
+            sales_mat=sales,
+            prices_mat=prices,
+            promos_mat=promos,
+            calendar=self.ds.calendar,
+            meta=self.ds.meta,
+            origin_date=self.ds.dates[0],
+            price_means=np.mean(prices[:cutoff], axis=0),
+            horizon_max=28,
+            target_start_idx=cutoff,
+            target_end_idx=cutoff + 28,
+            is_inference=True,
+        )
         self.assertTrue(np.all(taus < cutoff), "Found training target leaking past cutoff!")
+        self.assertEqual(X_tr.shape[1], X_te.shape[1], "Train/inference feature count mismatch!")
 
     def test_ets_arima_ucm_equivalence(self) -> None:
         rng = np.random.default_rng(12)

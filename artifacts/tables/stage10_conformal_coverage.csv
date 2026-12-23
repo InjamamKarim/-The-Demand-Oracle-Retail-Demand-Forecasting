@@ -1,4 +1,4 @@
 method,cov_80,cov_95,avg_width_80
-Raw Uncalibrated Oracle,0.9097,0.9821,22.523
-Split Conformal (Normalized),0.7917,0.9593,17.49
-Conformalized Quantile Reg (CQR),0.8175,0.9415,18.826
+Raw Uncalibrated Oracle,0.8998,0.9831,25.709
+Split Conformal (Normalized),0.8452,0.9692,20.249
+Conformalized Quantile Reg (CQR),0.9028,0.9931,25.81

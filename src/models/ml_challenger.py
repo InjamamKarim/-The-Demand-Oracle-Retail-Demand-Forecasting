@@ -110,6 +110,17 @@ def _build_panel_features(
     sin2 = np.sin(4.0 * np.pi * t_days / 365.25)
     cos2 = np.cos(4.0 * np.pi * t_days / 365.25)
 
+    # Real M5 store-matched SNAP benefit days (shape: T x N)
+    snap_mat = np.zeros((T, N), dtype=float)
+    if "snap_CA" in calendar.columns:
+        for j, st in enumerate(meta["store"]):
+            scol = f"snap_{st.split('_')[0]}"
+            if scol in calendar.columns:
+                snap_mat[:, j] = calendar[scol].to_numpy(dtype=float)
+    ev_nat = calendar["is_national_event"].to_numpy(dtype=float) if "is_national_event" in calendar.columns else np.zeros(T)
+    ev_cul = calendar["is_cultural_event"].to_numpy(dtype=float) if "is_cultural_event" in calendar.columns else np.zeros(T)
+    ev_spt = calendar["is_sporting_event"].to_numpy(dtype=float) if "is_sporting_event" in calendar.columns else np.zeros(T)
+
     # Post-promo flag
     prev_promo = np.vstack([np.zeros((1, N)), promos_mat[:-1]])
     post_promo = ((promos_mat == 0) & (prev_promo == 1)).astype(float)
@@ -169,6 +180,10 @@ def _build_panel_features(
                 np.full(N, is_post[tau]),
                 np.full(N, is_pay[tau]),
                 np.full(N, is_closed[tau]),
+                snap_mat[tau],
+                np.full(N, ev_nat[tau]),
+                np.full(N, ev_cul[tau]),
+                np.full(N, ev_spt[tau]),
                 np.full(N, sin1[tau]),
                 np.full(N, cos1[tau]),
                 np.full(N, sin2[tau]),
@@ -223,6 +238,10 @@ def _build_panel_features(
                     np.full(N, is_post[tau]),
                     np.full(N, is_pay[tau]),
                     np.full(N, is_closed[tau]),
+                    snap_mat[tau],
+                    np.full(N, ev_nat[tau]),
+                    np.full(N, ev_cul[tau]),
+                    np.full(N, ev_spt[tau]),
                     np.full(N, sin1[tau]),
                     np.full(N, cos1[tau]),
                     np.full(N, sin2[tau]),
@@ -338,8 +357,13 @@ def fit_predict_global_gbdt(
         order = np.argsort(tau_te[mask])
         mu_l = pred_mean_log[mask][order]
         sd_l = np.full(h, max(sku_sd_log[i], 0.08))
-        # Jensen's inequality bias correction for log1p target
-        mean_raw = np.clip(np.expm1(mu_l + 0.5 * sd_l ** 2), 0.0, None)
+        # Duan's non-parametric smearing correction (avoids Gaussian 0.5*var blow-up on stockout SKUs)
+        r_i = resid_log[s_tr == i]
+        if len(r_i) > 20:
+            lo_r, hi_r = np.quantile(r_i, [0.02, 0.98])
+            r_i = np.clip(r_i, lo_r, hi_r)
+        smear_i = float(np.clip(np.mean(np.exp(np.clip(r_i, -1.5, 1.5))), 0.92, 1.22)) if len(r_i) > 5 else 1.0
+        mean_raw = np.clip(smear_i * np.exp(mu_l) - 1.0, 0.0, None)
         if fit_quantiles:
             qs = {q: np.clip(np.expm1(q_preds_log[q][mask][order]), 0.0, None) for q in sorted(q_preds_log.keys())}
             # Guarantee non-crossing quantiles

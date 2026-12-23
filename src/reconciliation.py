@@ -134,26 +134,90 @@ def reconcile_predictive_std(
     return pd.DataFrame(out, index=base_stds.index, columns=cols)
 
 
+def _build_node_exog(
+    dates: pd.DatetimeIndex,
+    calendar: pd.DataFrame,
+    promos_node: np.ndarray,
+    origin_date: pd.Timestamp,
+    node_id: str,
+    fourier_order: int = 3,
+) -> np.ndarray:
+    """Build exogenous features (promo fraction, SNAP, holidays, annual Fourier) for upper hierarchy nodes."""
+    cal = calendar.loc[dates]
+    t = (dates - origin_date).days.to_numpy(dtype=float)
+    cols = [
+        promos_node,
+        cal["is_pre_xmas"].to_numpy(dtype=float),
+        cal["is_post_xmas"].to_numpy(dtype=float),
+        cal["is_holiday"].to_numpy(dtype=float),
+        cal["is_payday"].to_numpy(dtype=float),
+    ]
+    if "snap_CA" in cal.columns and "snap_TX" in cal.columns:
+        if node_id.startswith("CA_"):
+            cols.append(cal["snap_CA"].to_numpy(dtype=float))
+        elif node_id.startswith("TX_"):
+            cols.append(cal["snap_TX"].to_numpy(dtype=float))
+        elif node_id.startswith("WI_") and "snap_WI" in cal.columns:
+            cols.append(cal["snap_WI"].to_numpy(dtype=float))
+        else:
+            cols.append(0.5 * (cal["snap_CA"].to_numpy(dtype=float) + cal["snap_TX"].to_numpy(dtype=float)))
+    if "is_national_event" in cal.columns:
+        cols.append(cal["is_national_event"].to_numpy(dtype=float))
+        cols.append(cal["is_cultural_event"].to_numpy(dtype=float))
+        cols.append(cal["is_sporting_event"].to_numpy(dtype=float))
+    # Deterministic day-of-week dummies for upper-level base models
+    dow_arr = cal["dow"].to_numpy(dtype=int)
+    for d_i in range(6):
+        cols.append((dow_arr == d_i).astype(float))
+    for k in range(1, fourier_order + 1):
+        ang = 2.0 * np.pi * k * t / 365.25
+        cols.extend([np.sin(ang), np.cos(ang)])
+    return np.column_stack(cols)
+
+
 def build_base_upper_forecasts(
     bottom_preds: pd.DataFrame,
     all_train: pd.DataFrame,
     hierarchy: HierarchySpec,
     h: int = 28,
-) -> pd.DataFrame:
-    """Construct independent direct-fit upper-level forecasts (ETS/seasonal-naive blend) alongside bottom.
+    calendar: pd.DataFrame | None = None,
+    bottom_promos: pd.DataFrame | None = None,
+    resid_len: int = 240,
+) -> Tuple[pd.DataFrame, Dict[str, np.ndarray]]:
+    """Construct independent direct-fit upper-level forecasts using exogenous StateSpace-UCM.
 
-    Having genuinely independent upper-level base forecasts is what makes MinT reconciliation non-trivial!
+    Uses aggregated promo fraction, store/average SNAP, holiday flags, and annual Fourier terms
+    so MinT-shrink reconciles competitive upper forecasts against competitive bottom forecasts.
+    Returns (base_all_forecasts_df, upper_residuals_dict).
     """
-    from src.models.classical import fit_predict_ets
+    from src.models.classical import fit_predict_ets, fit_predict_ucm
 
     cols_data: Dict[str, np.ndarray] = {}
+    upper_resids: Dict[str, np.ndarray] = {}
     for bid in hierarchy.bottom_ids:
         cols_data[bid] = bottom_preds[bid].to_numpy(dtype=float)
 
+    tr_dates = all_train.index
+    fu_dates = bottom_preds.index
+    is_closed_fut = calendar.loc[fu_dates, "is_closed"].to_numpy(dtype=int) if calendar is not None else None
+    all_dates = tr_dates.append(fu_dates)
+
+    # Map each upper node to its contributing bottom indices via S matrix
+    S = hierarchy.S
     for lvl in ("total", "store", "category", "store_category"):
         for nid in hierarchy.levels[lvl]:
+            row_idx = hierarchy.all_ids.index(nid)
             y_tr = all_train[nid].interpolate(method="time").bfill().ffill().to_numpy(dtype=float)
-            res = fit_predict_ets(y_tr, h=h, season=7)
+            if calendar is not None and bottom_promos is not None:
+                weights = S[row_idx]
+                p_all = bottom_promos.loc[all_dates, hierarchy.bottom_ids].to_numpy(dtype=float)
+                p_node = (p_all @ weights) / max(float(weights.sum()), 1.0)
+                ex_tr = _build_node_exog(tr_dates, calendar, p_node[: len(tr_dates)], tr_dates[0], nid)
+                ex_fu = _build_node_exog(fu_dates, calendar, p_node[len(tr_dates) :], tr_dates[0], nid)
+                res = fit_predict_ucm(y_tr, ex_tr, ex_fu, h=h, season=7, is_closed_future=is_closed_fut)
+            else:
+                res = fit_predict_ets(y_tr, h=h, season=7, is_closed_future=is_closed_fut)
             cols_data[nid] = res.mean
+            upper_resids[nid] = res.residuals[-resid_len:]
 
-    return pd.DataFrame(cols_data, index=bottom_preds.index)[hierarchy.all_ids]
+    return pd.DataFrame(cols_data, index=fu_dates)[hierarchy.all_ids], upper_resids
