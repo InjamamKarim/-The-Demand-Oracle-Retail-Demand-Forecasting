@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+venv/
+# Raw external Kaggle CSVs stay local if user drops them in
+data/raw/

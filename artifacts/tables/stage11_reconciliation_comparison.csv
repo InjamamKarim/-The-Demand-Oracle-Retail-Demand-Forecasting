@@ -1,0 +1,5 @@
+method,wrmsse,max_coherence_error,shrinkage_lambda,rmsse_category,rmsse_sku_store,rmsse_store,rmsse_store_category,rmsse_total
+Base (unreconciled),1.1562,698.33132646,,1.2311,0.6909,1.264,1.06,1.466
+BottomUp,0.6073,0.0,,0.5803,0.6909,0.5617,0.6839,0.4749
+OLS,1.1409,0.0,,1.1746,0.995,1.2213,1.02,1.405
+MinT-shrink,0.7218,0.0,0.2704,0.7022,0.7168,0.6958,0.7537,0.6787

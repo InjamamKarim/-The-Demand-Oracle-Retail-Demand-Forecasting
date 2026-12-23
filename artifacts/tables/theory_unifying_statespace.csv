@@ -1,0 +1,6 @@
+Model Family,ARIMA Equivalent,State Space Form,Parameters
+"ETS(A,N,N) / SES","ARIMA(0,1,1), θ = α - 1",Local level (random walk + noise),"α, ℓ₀"
+"ETS(A,A,N) / Holt","ARIMA(0,2,2)",Local linear trend,"α, β, ℓ₀, b₀"
+"ETS(A,A,A) / Holt-Winters","SARIMA(0,1,s+1)(0,1,0)s (restricted)",Local linear trend + seasonal,"α, β, γ"
+AR(p),"ARIMA(p,0,0)",Companion-matrix Markov state,"φ₁..φₚ, σ²"
+Croston / SBA / TSB,Non-Gaussian (compound Bernoulli),Intermittent renewal process,"α_z, α_p (β)"

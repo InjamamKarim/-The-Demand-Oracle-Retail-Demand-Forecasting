@@ -1,0 +1,53 @@
+regime,model,mase,smape,wape
+intermittent,MA-7,0.803,111.08,153.67
+intermittent,MA-28,0.9063,187.13,168.47
+intermittent,SeasonalNaive,0.8124,42.6,153.6
+intermittent,Croston,0.893,191.32,168.72
+intermittent,SBA,0.8737,191.67,165.29
+intermittent,TSB,0.8743,192.04,165.02
+intermittent,ETS,0.8837,191.36,168.46
+intermittent,AR-Ridge,0.8744,191.61,167.41
+intermittent,ARIMA,0.8241,192.38,157.35
+intermittent,SARIMA,0.8064,192.72,154.09
+intermittent,StateSpace-UCM,0.8273,192.33,157.84
+intermittent,HistGBM (sklearn),0.8218,193.05,154.37
+intermittent,Oracle-Router,0.8636,192.07,162.99
+promo_spiky,MA-7,0.7991,40.86,41.79
+promo_spiky,MA-28,0.7659,39.83,39.96
+promo_spiky,SeasonalNaive,0.9831,49.07,51.29
+promo_spiky,Croston,0.7639,39.65,39.97
+promo_spiky,SBA,0.7423,38.86,38.77
+promo_spiky,TSB,0.7657,39.72,40.07
+promo_spiky,ETS,0.7452,38.8,38.42
+promo_spiky,AR-Ridge,0.6378,34.52,33.15
+promo_spiky,ARIMA,0.6356,34.53,33.09
+promo_spiky,SARIMA,0.6063,32.97,31.5
+promo_spiky,StateSpace-UCM,0.6075,33.04,31.57
+promo_spiky,HistGBM (sklearn),0.634,34.15,32.89
+promo_spiky,Oracle-Router,0.6082,33.01,31.53
+seasonal,MA-7,0.8242,34.97,33.13
+seasonal,MA-28,0.7763,33.6,31.47
+seasonal,SeasonalNaive,1.0036,42.69,40.31
+seasonal,Croston,0.779,33.53,31.45
+seasonal,SBA,0.7699,33.3,31.13
+seasonal,TSB,0.779,33.52,31.45
+seasonal,ETS,0.7747,33.14,31.32
+seasonal,AR-Ridge,0.7393,32.14,29.94
+seasonal,ARIMA,0.7391,32.02,29.89
+seasonal,SARIMA,0.7172,31.31,29.02
+seasonal,StateSpace-UCM,0.7172,31.31,29.01
+seasonal,HistGBM (sklearn),0.7272,31.65,29.45
+seasonal,Oracle-Router,0.714,31.17,28.88
+smooth,MA-7,0.854,26.92,26.2
+smooth,MA-28,0.7929,25.12,24.26
+smooth,SeasonalNaive,1.0436,33.04,31.81
+smooth,Croston,0.8088,25.59,24.78
+smooth,SBA,0.8101,25.73,24.82
+smooth,TSB,0.808,25.56,24.75
+smooth,ETS,0.7715,24.46,23.51
+smooth,AR-Ridge,0.777,24.74,23.73
+smooth,ARIMA,0.789,25.07,24.11
+smooth,SARIMA,0.7398,23.62,22.53
+smooth,StateSpace-UCM,0.7398,23.61,22.53
+smooth,HistGBM (sklearn),0.7438,23.75,22.81
+smooth,Oracle-Router,0.7345,23.44,22.43

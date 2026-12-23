@@ -1,0 +1,9 @@
+{
+  "val_window": "2024-10-02 to 2024-10-29",
+  "purge_gap_days": 28,
+  "ml_backend": "HistGBM (sklearn)",
+  "direct_gbdt_wape": 28.24,
+  "direct_ets_h28_wape": 30.15,
+  "embargoed_ets_h56_eval_last28_wape": 35.74,
+  "note": "In GBDT training, every (origin, target) pair satisfies target < train_end_idx (zero overlapping-target leakage). With an additional 28-day embargo before val_start, ETS shifts from h=28 to h=56."
+}

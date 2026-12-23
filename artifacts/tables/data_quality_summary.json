@@ -1,0 +1,21 @@
+{
+  "dataset_name": "synthetic_m5_hierarchy_v1",
+  "is_synthetic": true,
+  "date_start": "2022-01-01",
+  "date_end": "2024-12-31",
+  "n_days": 1096,
+  "timestamp_regular_daily": true,
+  "timestamp_gaps": 0,
+  "n_bottom_series": 36,
+  "n_total_hierarchy_nodes": 52,
+  "total_missing_pos_cells": 108,
+  "scheduled_closed_days_per_store": 3,
+  "negative_sales_cells": 0,
+  "total_mad_outliers": 160,
+  "promo_explained_outliers": 125,
+  "mean_zero_rate_intermittent": 0.8619,
+  "sbc_counts": {
+    "smooth": 27,
+    "intermittent": 9
+  }
+}
