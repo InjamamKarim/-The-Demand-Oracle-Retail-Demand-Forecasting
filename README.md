@@ -66,7 +66,7 @@
 
 ---
 
-## Senior Theoretical Highlights Verified Numerically
+## Theoretical Highlights Verified Numerically
 
 - **01 Moving Average as a Diagnostic:** On `FOODS_001__CA_1`, `MA-7` of residuals drops from `1.20` (`ETS`, unmodeled promo signal) down to `1.07–1.08` (`SARIMA` / `Oracle-Router`), visually confirming near-white-noise errors (`LB(28) p = 0.482`).
 - **02 ETS ≡ ARIMA ≡ State Space Unification:** On `FOODS_001__CA_1`, `ETS(A,N,N)` ($\alpha = 0.040$), `ARIMA(0,1,1)` ($1+\theta = 0.041$), and Local Level UCM (steady-state Kalman gain $K = 0.041$) produce flat forecasts agreeing within `0.15` units (and `0.0000` when forcing exact $\theta = \alpha - 1$).
@@ -99,5 +99,9 @@ To switch from the synthetic M5-schema dataset to **real Kaggle M5 Walmart data*
 ---
 
 ## Candid Notes & Next Iterations
-- **Reconciliation:** On the untouched Dec test, `BottomUp` (`0.6073`) edged `MinT-shrink` (`0.7218`; `0.6772` after exact Dec-25 closure override) because upper-level base forecasts used univariate `ETS` lacking holiday/promo features — both dramatically outperformed unreconciled `Base` (`1.1562`, coherence gap `698.3` units) and `OLS` (`1.1409`). Upgrading upper base models to exogenous `UCM/SARIMA` is the immediate next win.
+- **Reconciliation:** On the untouched Dec test, `BottomUp` (`0.6073`) edged `MinT-shrink` (`0.7218`; `0.6772` after exact Dec-25 closure override) because upper-level base forecasts used univariate `ETS` lacking holiday/promo features — both dramatically outperformed unreconciled `Base` (`1.1562`, coherence gap `698.3` units) and `OLS` (`1.1409`).
 - **Full Model Card & Risks:** See [docs/model_card.md](docs/model_card.md) for residual bias (`CUSUM` U-shape on `log1p` back-transform), test-window DM power, and production stockout-censorship caveats.
+
+### Suggested Next Steps
+1. Drop real Kaggle M5 CSVs into `data/raw/m5/` and flip `dataset.mode: "m5"` in [configs/config.yaml](configs/config.yaml) to benchmark directly against real Walmart demand.
+2. Upgrade upper-level base models in [src/reconciliation.py](src/reconciliation.py) to exogenous `UCM`/`SARIMA` and replace Gaussian `log1p` bias correction with Duan's smearing estimator.
